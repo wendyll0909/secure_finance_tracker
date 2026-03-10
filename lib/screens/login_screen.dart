@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:secure_finance_tracker/services/auth_service.dart';
 import 'signup_screen.dart';
 import 'home_screen.dart';
@@ -55,42 +56,81 @@ class _LoginScreenState extends State<LoginScreen> {
     return null;
   }
 
+  // Helper method to get user-friendly error messages
+  String _getFriendlyErrorMessage(dynamic error) {
+    // Handle Firebase Auth exceptions
+    if (error is FirebaseAuthException) {
+      switch (error.code) {
+        case 'user-not-found':
+        case 'wrong-password':
+        case 'invalid-credential':
+          return 'Wrong password or email. Please try again.'; // Same message for both
+        case 'invalid-email':
+          return 'The email address is not valid.';
+        case 'user-disabled':
+          return 'This account has been disabled. Please contact support.';
+        case 'too-many-requests':
+          return 'Too many failed login attempts. Please try again later.';
+        case 'network-request-failed':
+          return 'Network error. Please check your internet connection.';
+        default:
+          // Log the actual error for debugging
+          print('FirebaseAuthException: ${error.code} - ${error.message}');
+          return 'Wrong password or email. Please try again.'; // Default to same message
+      }
+    }
+    
+    // Handle our custom exceptions
+    if (error.toString().contains('Account temporarily locked')) {
+      return error.toString().replaceFirst('Exception: ', '');
+    }
+    
+    // Default error message
+    print('Unknown error: $error');
+    return 'Wrong password or email. Please try again.';
+  }
+
   Future<void> _handleLogin() async {
     if (_formKey.currentState?.validate() ?? false) {
       setState(() => _isLoading = true);
       
       try {
+        final email = _emailController.text.trim();
+        final password = _passwordController.text.trim();
+        
         // Check if account is locked
-        final isLocked = await _authService.isAccountLocked(_emailController.text.trim());
+        final isLocked = await _authService.isAccountLocked(email);
         if (isLocked) {
           throw Exception('Account temporarily locked due to too many failed attempts. Please try again later.');
         }
 
-        final user = await _authService.signInWithEmail(
-          _emailController.text.trim(),
-          _passwordController.text.trim(),
-        );
+        final user = await _authService.signInWithEmail(email, password);
         
-        if (user != null) {
+        if (user != null && mounted) {
           // Reset failed attempts on successful login
-          await _authService.resetFailedAttempts(_emailController.text.trim());
+          await _authService.resetFailedAttempts(email);
           
-          if (mounted) {
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(builder: (context) => const HomeScreen()),
-            );
-          }
+          // Navigate to home screen
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (context) => const HomeScreen()),
+          );
         }
       } catch (e) {
-        // Track failed attempt
-        await _authService.trackFailedAttempt(_emailController.text.trim());
+        // Track failed attempt (but don't track for network errors)
+        if (!e.toString().contains('network')) {
+          await _authService.trackFailedAttempt(_emailController.text.trim());
+        }
         
         if (mounted) {
+          // Show user-friendly error message
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(e.toString().replaceFirst('Exception: ', '')),
+              content: Text(_getFriendlyErrorMessage(e)),
               backgroundColor: Colors.red,
+              duration: const Duration(seconds: 4),
+              behavior: SnackBarBehavior.floating,
+              margin: const EdgeInsets.all(16),
             ),
           );
         }
@@ -158,6 +198,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           keyboardType: TextInputType.emailAddress,
                           validator: _validateEmail,
                           autocorrect: false,
+                          textInputAction: TextInputAction.next,
                         ),
                         const SizedBox(height: 16),
                         
@@ -186,6 +227,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           obscureText: _obscurePassword,
                           validator: _validatePassword,
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) => _handleLogin(),
                         ),
                         const SizedBox(height: 8),
                         
@@ -194,7 +237,13 @@ class _LoginScreenState extends State<LoginScreen> {
                           alignment: Alignment.centerRight,
                           child: TextButton(
                             onPressed: _isLoading ? null : () {
-                              // Implement forgot password
+                              // TODO: Implement forgot password
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Password reset feature coming soon'),
+                                  backgroundColor: Colors.orange,
+                                ),
+                              );
                             },
                             child: const Text('Forgot Password?'),
                           ),

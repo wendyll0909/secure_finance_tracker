@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+
 enum TransactionType {
   income,
   expense,
@@ -39,7 +40,7 @@ class TransactionModel {
   final String userId;
   final String title;
   final double amount;
-  final TransactionType type;
+  final String type; // Changed from TransactionType enum to String for Firestore
   final String category;
   final DateTime date;
   final String? description;
@@ -51,7 +52,7 @@ class TransactionModel {
     required this.userId,
     required this.title,
     required this.amount,
-    required this.type,
+    required this.type, // Now accepts 'income' or 'expense' as string
     required this.category,
     required this.date,
     this.description,
@@ -62,35 +63,78 @@ class TransactionModel {
   // Convert from Firestore document
   factory TransactionModel.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
+    
+    // Handle date conversion safely
+    DateTime parseDate(dynamic dateField) {
+      if (dateField == null) return DateTime.now();
+      if (dateField is Timestamp) return dateField.toDate();
+      if (dateField is DateTime) return dateField;
+      return DateTime.now();
+    }
+
     return TransactionModel(
       id: doc.id,
-      userId: data['userId'] ?? '',
-      title: data['title'] ?? '',
-      amount: (data['amount'] ?? 0).toDouble(),
-      type: data['type'] == 'income' 
-          ? TransactionType.income 
-          : TransactionType.expense,
-      category: data['category'] ?? 'Other',
-      date: (data['date'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      description: data['description'],
-      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      updatedAt: (data['updatedAt'] as Timestamp?)?.toDate(),
+      userId: data['userId']?.toString() ?? '',
+      title: data['title']?.toString() ?? '',
+      amount: (data['amount'] is num) ? (data['amount'] as num).toDouble() : 0.0,
+      type: data['type']?.toString() ?? 'expense', // Default to expense
+      category: data['category']?.toString() ?? 'Other',
+      date: parseDate(data['date']),
+      description: data['description']?.toString(),
+      createdAt: parseDate(data['createdAt']),
+      updatedAt: data['updatedAt'] != null ? parseDate(data['updatedAt']) : null,
     );
   }
 
-  // Convert to Firestore document
+  // Convert to Firestore document - ensure all fields have correct types
   Map<String, dynamic> toFirestore() {
-    return {
+    final Map<String, dynamic> data = {
       'userId': userId,
-      'title': title,
-      'amount': amount,
-      'type': type == TransactionType.income ? 'income' : 'expense',
+      'title': title.trim(),
+      'amount': amount, // Firestore accepts double
+      'type': type, // Store as string: 'income' or 'expense'
       'category': category,
       'date': Timestamp.fromDate(date),
-      'description': description,
       'createdAt': Timestamp.fromDate(createdAt),
-      'updatedAt': updatedAt != null ? Timestamp.fromDate(updatedAt!) : null,
     };
+
+    // Only add optional fields if they're not null
+    if (description != null && description!.isNotEmpty) {
+      data['description'] = description!.trim();
+    }
+    
+    if (updatedAt != null) {
+      data['updatedAt'] = Timestamp.fromDate(updatedAt!);
+    }
+
+    return data;
+  }
+
+  // Helper to create TransactionModel from form data
+  factory TransactionModel.fromForm({
+    required String userId,
+    required String title,
+    required double amount,
+    required TransactionType transactionType,
+    required String category,
+    required DateTime date,
+    String? description,
+  }) {
+    return TransactionModel(
+      userId: userId,
+      title: title,
+      amount: amount,
+      type: transactionType == TransactionType.income ? 'income' : 'expense',
+      category: category,
+      date: date,
+      description: description,
+      createdAt: DateTime.now(),
+    );
+  }
+
+  // Get TransactionType enum from string
+  TransactionType get transactionType {
+    return type == 'income' ? TransactionType.income : TransactionType.expense;
   }
 
   // Create a copy with updated fields
@@ -99,7 +143,7 @@ class TransactionModel {
     String? userId,
     String? title,
     double? amount,
-    TransactionType? type,
+    String? type,
     String? category,
     DateTime? date,
     String? description,

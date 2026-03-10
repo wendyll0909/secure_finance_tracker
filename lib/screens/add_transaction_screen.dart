@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:secure_finance_tracker/models/transaction_model.dart';
 import 'package:secure_finance_tracker/services/transaction_service.dart';
@@ -41,19 +43,24 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     'Other',
   ];
 
-  @override
-  void initState() {
-    super.initState();
-    // If editing existing transaction, populate fields
-    if (widget.transactionToEdit != null) {
-      _titleController.text = widget.transactionToEdit!.title;
-      _amountController.text = widget.transactionToEdit!.amount.toString();
-      _descriptionController.text = widget.transactionToEdit!.description ?? '';
-      _selectedType = widget.transactionToEdit!.type;
-      _selectedCategory = widget.transactionToEdit!.category;
-      _selectedDate = widget.transactionToEdit!.date;
-    }
+@override
+void initState() {
+  super.initState();
+  // If editing existing transaction, populate fields
+  if (widget.transactionToEdit != null) {
+    _titleController.text = widget.transactionToEdit!.title;
+    _amountController.text = widget.transactionToEdit!.amount.toString();
+    _descriptionController.text = widget.transactionToEdit!.description ?? '';
+    
+    // Convert string type to TransactionType enum
+    _selectedType = widget.transactionToEdit!.type == 'income' 
+        ? TransactionType.income 
+        : TransactionType.expense;
+    
+    _selectedCategory = widget.transactionToEdit!.category;
+    _selectedDate = widget.transactionToEdit!.date;
   }
+}
 
   @override
   void dispose() {
@@ -135,70 +142,120 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     }
   }
 
-  Future<void> _saveTransaction() async {
-    if (_formKey.currentState?.validate() ?? false) {
-      setState(() => _isLoading = true);
+Future<void> _saveTransaction() async {
+  if (_formKey.currentState?.validate() ?? false) {
+    setState(() => _isLoading = true);
 
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw Exception('User not authenticated');
+
+      final userId = user.uid;
+      
+      // Parse amount safely
+      double amount;
       try {
-        final transaction = TransactionModel(
-          id: widget.transactionToEdit?.id,
-          userId: '', // Will be set by service
-          title: _titleController.text.trim(),
-          amount: double.parse(_amountController.text.trim()),
-          type: _selectedType,
-          category: _selectedCategory,
-          date: _selectedDate,
-          description: _descriptionController.text.trim().isEmpty
-              ? null
-              : _descriptionController.text.trim(),
-          createdAt: widget.transactionToEdit?.createdAt ?? DateTime.now(),
-          updatedAt: widget.transactionToEdit != null ? DateTime.now() : null,
-        );
-
-        if (widget.transactionToEdit != null) {
-          // Update existing
-          await _transactionService.updateTransaction(transaction);
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Transaction updated successfully'),
-                backgroundColor: Colors.green,
-              ),
-            );
-          }
-        } else {
-          // Add new
-          await _transactionService.addTransaction(transaction);
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Transaction added successfully'),
-                backgroundColor: Colors.green,
-              ),
-            );
-          }
-        }
-
-        if (mounted) {
-          Navigator.pop(context, true); // Return true to indicate success
-        }
+        amount = double.parse(_amountController.text.trim());
       } catch (e) {
+        throw Exception('Invalid amount format');
+      }
+
+      print('=== SAVING TRANSACTION ===');
+      print('User ID: $userId');
+      print('Selected Type enum: $_selectedType');
+      print('Selected Type value: ${_selectedType == TransactionType.income ? "income" : "expense"}');
+      print('Title: ${_titleController.text}');
+      print('Amount: $amount');
+      print('Category: $_selectedCategory');
+      print('Date: $_selectedDate');
+
+      // Create transaction using fromForm factory
+      final transaction = TransactionModel.fromForm(
+        userId: userId,
+        title: _titleController.text.trim(),
+        amount: amount,
+        transactionType: _selectedType,
+        category: _selectedCategory,
+        date: _selectedDate,
+        description: _descriptionController.text.trim().isEmpty
+            ? null
+            : _descriptionController.text.trim(),
+      );
+
+      print('Transaction created:');
+      print('  - ID: ${transaction.id}');
+      print('  - Type string: ${transaction.type}');
+      print('  - To Firestore map: ${transaction.toFirestore()}');
+
+      // Verify type is correct before saving
+      if (transaction.type != 'income' && transaction.type != 'expense') {
+        throw Exception('Invalid transaction type generated: ${transaction.type}');
+      }
+
+      if (widget.transactionToEdit != null) {
+        // Update existing
+        print('Updating existing transaction');
+        final updatedTransaction = transaction.copyWith(
+          id: widget.transactionToEdit!.id,
+          createdAt: widget.transactionToEdit!.createdAt,
+        );
+        await _transactionService.updateTransaction(updatedTransaction);
+        
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Error: ${e.toString().replaceFirst('Exception: ', '')}'),
-              backgroundColor: Colors.red,
-              duration: const Duration(seconds: 5),
+            const SnackBar(
+              content: Text('Transaction updated successfully'),
+              backgroundColor: Colors.green,
             ),
           );
         }
-      } finally {
+      } else {
+        // Add new
+        print('Adding new transaction');
+        await _transactionService.addTransaction(transaction);
+        
         if (mounted) {
-          setState(() => _isLoading = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Transaction added successfully'),
+              backgroundColor: Colors.green,
+            ),
+          );
         }
+      }
+
+// Small delay to ensure everything is complete
+await Future.delayed(const Duration(milliseconds: 100));
+
+if (mounted) {
+  // Clear form
+  _titleController.clear();
+  _amountController.clear();
+  _descriptionController.clear();
+  
+  // Go back to previous screen
+  Navigator.pop(context, true);
+}
+    } catch (e, stackTrace) {
+      print('!!! Error saving transaction: $e');
+      print('Stack trace: $stackTrace');
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: ${e.toString().replaceFirst('Exception: ', '')}'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
       }
     }
   }
+}
 
   @override
   Widget build(BuildContext context) {
@@ -420,7 +477,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                 ),
               ),
               const SizedBox(height: 24),
-
+              
               // Save Button
               SizedBox(
                 width: double.infinity,

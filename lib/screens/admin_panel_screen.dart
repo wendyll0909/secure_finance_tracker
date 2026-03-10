@@ -103,7 +103,47 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
       }
     }
   }
+// Add this new method
+Future<void> _reactivateUser(String uid) async {
+  final confirm = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Reactivate User'),
+      content: const Text('Are you sure you want to reactivate this user?'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Reactivate'),
+        ),
+      ],
+    ),
+  );
 
+  if (confirm == true) {
+    try {
+      await _authService.reactivateUser(uid);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('User reactivated successfully'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      _loadUsers(); // Refresh list
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error: ${e.toString().replaceFirst('Exception: ', '')}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+}
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -233,31 +273,41 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                             const Divider(),
                             const SizedBox(height: 8),
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                if (user.isActive)
-                                  TextButton.icon(
-                                    onPressed: () => _changeUserRole(user.uid, user.role),
-                                    icon: Icon(
-                                      user.isAdmin ? Icons.person : Icons.admin_panel_settings,
-                                      size: 16,
-                                    ),
-                                    label: Text(
-                                      user.isAdmin ? 'Make User' : 'Make Admin',
-                                    ),
-                                  ),
-                                const SizedBox(width: 8),
-                                if (user.isActive)
-                                  TextButton.icon(
-                                    onPressed: () => _deactivateUser(user.uid),
-                                    icon: const Icon(Icons.block, size: 16),
-                                    label: const Text('Deactivate'),
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: Colors.red,
-                                    ),
-                                  ),
-                              ],
-                            ),
+  mainAxisAlignment: MainAxisAlignment.end,
+  children: [
+    if (user.isActive) ...[
+      TextButton.icon(
+        onPressed: () => _changeUserRole(user.uid, user.role),
+        icon: Icon(
+          user.isAdmin ? Icons.person : Icons.admin_panel_settings,
+          size: 16,
+        ),
+        label: Text(
+          user.isAdmin ? 'Make User' : 'Make Admin',
+        ),
+      ),
+      const SizedBox(width: 8),
+      TextButton.icon(
+        onPressed: () => _deactivateUser(user.uid),
+        icon: const Icon(Icons.block, size: 16),
+        label: const Text('Deactivate'),
+        style: TextButton.styleFrom(
+          foregroundColor: Colors.red,
+        ),
+      ),
+    ] else ...[
+      // Show reactivate button for inactive users
+      TextButton.icon(
+        onPressed: () => _reactivateUser(user.uid),
+        icon: const Icon(Icons.refresh, size: 16),
+        label: const Text('Reactivate'),
+        style: TextButton.styleFrom(
+          foregroundColor: Colors.green,
+        ),
+      ),
+    ],
+  ],
+),
                           ],
                         ),
                       ),

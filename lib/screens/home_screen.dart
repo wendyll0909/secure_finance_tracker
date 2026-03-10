@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:secure_finance_tracker/screens/admin_dashboard_screen.dart';
 import 'package:secure_finance_tracker/services/auth_service.dart';
 import 'package:secure_finance_tracker/models/user_model.dart';
 import 'admin_panel_screen.dart';
@@ -6,8 +7,8 @@ import 'add_transaction_screen.dart';
 import 'transaction_list_screen.dart';
 import 'profile_screen.dart';
 
-// ── NEW: Import TransactionService (adjust path if needed) ──
-import '../services/transaction_service.dart';  // ← Make sure this import exists!
+// Import TransactionService for dashboard
+import '../services/transaction_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -54,19 +55,34 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  List<Widget> _getScreens() {
+// Updated: Use different dashboards for admin and regular users
+List<Widget> _getScreens() {
+  // If user is admin, show admin dashboard
+  if (_currentUser?.isAdmin ?? false) {
     return [
-      const DashboardScreen(),
+      const AdminDashboardScreen(), // Admin sees different dashboard
       const TransactionListScreen(),
-      const AddTransactionScreen(),
       ProfileScreen(
         user: _currentUser,
         onSignOut: _handleSignOut,
       ),
-      if (_currentUser?.isAdmin ?? false) const AdminPanelScreen(),
+      const AdminPanelScreen(), // Admin panel as fourth tab
+    ];
+  } 
+  // Regular user sees regular dashboard
+  else {
+    return [
+      const DashboardScreen(),
+      const TransactionListScreen(),
+      ProfileScreen(
+        user: _currentUser,
+        onSignOut: _handleSignOut,
+      ),
     ];
   }
+}
 
+  // Updated: Removed "Add" tab from bottom navigation
   List<BottomNavigationBarItem> _getNavItems() {
     final items = [
       const BottomNavigationBarItem(
@@ -78,15 +94,12 @@ class _HomeScreenState extends State<HomeScreen> {
         label: 'Transactions',
       ),
       const BottomNavigationBarItem(
-        icon: Icon(Icons.add_circle),
-        label: 'Add',
-      ),
-      const BottomNavigationBarItem(
         icon: Icon(Icons.person),
         label: 'Profile',
       ),
     ];
 
+    // Add admin tab only if user is admin
     if (_currentUser?.isAdmin ?? false) {
       items.add(
         const BottomNavigationBarItem(
@@ -126,7 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-// ── UPDATED: Real-data Dashboard ──
+// Dashboard Screen with real data
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
 
@@ -175,6 +188,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _navigateAndRefresh(Widget screen) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => screen),
+    );
+    _loadStats(); // Refresh after returning
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -199,7 +220,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Welcome
+                    // Welcome Message
                     const Text(
                       'Welcome to Secure Finance',
                       style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
@@ -209,7 +230,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     // Balance Card
                     Card(
                       elevation: 4,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(20),
@@ -226,7 +249,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           children: [
                             const Text(
                               'Current Balance',
-                              style: TextStyle(color: Colors.white70, fontSize: 16),
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 16,
+                              ),
                             ),
                             const SizedBox(height: 8),
                             Text(
@@ -243,7 +269,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     const SizedBox(height: 20),
 
-                    // Income & Expense row
+                    // Income & Expense Cards
                     Row(
                       children: [
                         Expanded(
@@ -350,14 +376,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
     );
-  }
-
-  Future<void> _navigateAndRefresh(Widget screen) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => screen),
-    );
-    _loadStats(); // Refresh after returning
   }
 
   Widget _buildDashboardCard({

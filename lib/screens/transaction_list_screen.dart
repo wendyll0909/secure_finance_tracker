@@ -20,6 +20,7 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
   DateTime? _endDate;
   bool _showFilters = false;
   bool _isAdmin = false;
+  String _searchQuery = '';
 
   @override
   void initState() {
@@ -38,11 +39,12 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Transactions'),
+        title: Text(_isAdmin ? 'All Transactions' : 'My Transactions'),
         backgroundColor: Colors.teal,
         foregroundColor: Colors.white,
+        bottom: _isAdmin ? _buildAdminSearchBar() : null,
         actions: [
-          // Filter toggle button
+          // Filter toggle button (only for non-admin or keep for all)
           IconButton(
             icon: Icon(_showFilters ? Icons.filter_list_off : Icons.filter_list),
             onPressed: () {
@@ -62,14 +64,14 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
       ),
       body: Column(
         children: [
-          // Filter Panel
+          // Filter Panel (for both admin and regular users)
           if (_showFilters) _buildFilterPanel(),
           
           // Transaction List
           Expanded(
             child: StreamBuilder<List<TransactionModel>>(
               stream: _isAdmin
-                  ? _transactionService.getAllTransactions()
+                  ? _transactionService.getAllTransactionsStream()
                   : _transactionService.getUserTransactions(
                       startDate: _startDate,
                       endDate: _endDate,
@@ -97,7 +99,31 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                final transactions = snapshot.data ?? [];
+                var transactions = snapshot.data ?? [];
+
+                // Apply filters
+                if (_selectedFilter != null) {
+                  final filterValue = _selectedFilter == TransactionType.income 
+                      ? 'income' 
+                      : 'expense';
+                  transactions = transactions.where((t) => t.type == filterValue).toList();
+                }
+
+                if (_startDate != null && _endDate != null) {
+                  transactions = transactions.where((t) {
+                    return t.date.isAfter(_startDate!) && 
+                           t.date.isBefore(_endDate!.add(const Duration(days: 1)));
+                  }).toList();
+                }
+
+                // Apply search query for admin
+                if (_isAdmin && _searchQuery.isNotEmpty) {
+                  transactions = transactions.where((t) {
+                    return t.title.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+                           t.userId.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+                           t.category.toLowerCase().contains(_searchQuery.toLowerCase());
+                  }).toList();
+                }
 
                 if (transactions.isEmpty) {
                   return Center(
@@ -111,19 +137,23 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
                         ),
                         const SizedBox(height: 16),
                         Text(
-                          'No transactions found',
+                          _isAdmin 
+                              ? 'No transactions found in the system'
+                              : 'No transactions found',
                           style: TextStyle(
                             fontSize: 18,
                             color: Colors.grey.shade600,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Tap + to add your first transaction',
-                          style: TextStyle(
-                            color: Colors.grey.shade500,
+                        if (!_isAdmin) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Tap + to add your first transaction',
+                            style: TextStyle(
+                              color: Colors.grey.shade500,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   );
@@ -142,20 +172,59 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          final result = await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const AddTransactionScreen(),
+      floatingActionButton: !_isAdmin 
+          ? FloatingActionButton(
+              onPressed: () async {
+                final result = await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const AddTransactionScreen(),
+                  ),
+                );
+                if (result == true) {
+                  // Transaction added, list will auto-update via stream
+                }
+              },
+              backgroundColor: Colors.teal,
+              child: const Icon(Icons.add),
+            )
+          : null, // No FAB for admin
+    );
+  }
+
+  PreferredSizeWidget? _buildAdminSearchBar() {
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(60),
+      child: Padding(
+        padding: const EdgeInsets.all(8.0),
+        child: TextField(
+          decoration: InputDecoration(
+            hintText: 'Search by title, user ID, or category...',
+            prefixIcon: const Icon(Icons.search, color: Colors.white),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide.none,
             ),
-          );
-          if (result == true) {
-            // Transaction added, list will auto-update via stream
-          }
-        },
-        backgroundColor: Colors.teal,
-        child: const Icon(Icons.add),
+            filled: true,
+            fillColor: Colors.white.withOpacity(0.2),
+            suffixIcon: _searchQuery.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear, color: Colors.white),
+                    onPressed: () {
+                      setState(() {
+                        _searchQuery = '';
+                      });
+                    },
+                  )
+                : null,
+          ),
+          style: const TextStyle(color: Colors.white),
+          onChanged: (value) {
+            setState(() {
+              _searchQuery = value;
+            });
+          },
+        ),
       ),
     );
   }
@@ -220,7 +289,7 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          // Date range filters (simplified)
+          // Date range filters
           Row(
             children: [
               Expanded(
@@ -295,7 +364,12 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
   }
 
   Widget _buildTransactionCard(TransactionModel transaction) {
-    final isIncome = transaction.type == TransactionType.income;
+    // Convert string type to TransactionType for UI
+    final transactionType = transaction.type == 'income' 
+        ? TransactionType.income 
+        : TransactionType.expense;
+    
+    final isIncome = transactionType == TransactionType.income;
     final amountColor = isIncome ? Colors.green : Colors.red;
     final amountPrefix = isIncome ? '+' : '-';
 
@@ -313,7 +387,7 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
         leading: CircleAvatar(
           backgroundColor: amountColor.withOpacity(0.1),
           child: Icon(
-            transaction.type.icon,
+            transactionType.icon,
             color: amountColor,
           ),
         ),
@@ -324,6 +398,12 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (_isAdmin) ...[
+              Text(
+                'User: ${transaction.userId.substring(0, 8)}...',
+                style: const TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
             Text(transaction.category),
             const SizedBox(height: 4),
             Text(
@@ -353,65 +433,18 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
           ],
         ),
         onTap: () {
-          _showTransactionOptions(transaction);
+          _showTransactionDetails(transaction);
         },
       ),
     );
   }
 
-  void _showTransactionOptions(TransactionModel transaction) {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.visibility),
-                title: const Text('View Details'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showTransactionDetails(transaction);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.edit),
-                title: const Text('Edit'),
-                onTap: () async {
-                  Navigator.pop(context);
-                  final result = await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => AddTransactionScreen(
-                        transactionToEdit: transaction,
-                      ),
-                    ),
-                  );
-                  if (result == true) {
-                    // Transaction updated
-                  }
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.delete, color: Colors.red),
-                title: const Text(
-                  'Delete',
-                  style: TextStyle(color: Colors.red),
-                ),
-                onTap: () {
-                  Navigator.pop(context);
-                  _confirmDelete(transaction);
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   void _showTransactionDetails(TransactionModel transaction) {
+    // Convert string type to TransactionType for display
+    final transactionType = transaction.type == 'income' 
+        ? TransactionType.income 
+        : TransactionType.expense;
+
     showDialog(
       context: context,
       builder: (context) {
@@ -421,8 +454,12 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_isAdmin) ...[
+                _buildDetailRow('User ID', transaction.userId),
+                const Divider(),
+              ],
               _buildDetailRow('Amount', '\$${transaction.amount.toStringAsFixed(2)}'),
-              _buildDetailRow('Type', transaction.type.name),
+              _buildDetailRow('Type', transactionType.name),
               _buildDetailRow('Category', transaction.category),
               _buildDetailRow('Date', '${transaction.date.day}/${transaction.date.month}/${transaction.date.year}'),
               if (transaction.description != null) ...[
@@ -451,58 +488,15 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text('$label:', style: const TextStyle(fontWeight: FontWeight.bold)),
-          Text(value),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
         ],
       ),
-    );
-  }
-
-  void _confirmDelete(TransactionModel transaction) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('Delete Transaction'),
-          content: Text('Are you sure you want to delete "${transaction.title}"?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                Navigator.pop(context); // Close dialog
-                
-                try {
-                  await _transactionService.deleteTransaction(transaction.id!);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Transaction deleted'),
-                        backgroundColor: Colors.green,
-                      ),
-                    );
-                  }
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Error: ${e.toString().replaceFirst('Exception: ', '')}'),
-                        backgroundColor: Colors.red,
-                      ),
-                    );
-                  }
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
     );
   }
 }
